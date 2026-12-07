@@ -3,7 +3,11 @@ CXX ?= g++
 MPICXX ?= mpic++
 CXXFLAGS ?= -std=c++11 -O2 -Wall -Wextra -pedantic
 COMMON = src/board/LocalBoard.cc src/io/Rle.cc src/simulation/Life.cc
-MPI_SRC = src/main.cc $(wildcard src/mpi/*.cc)
+# MPI-Dateien explizit auffuehren, damit die Module im Build sichtbar sind.
+MPI_SRC = src/main.cc \
+          src/mpi/BoardServer.cc src/mpi/ServerRequests.cc \
+          src/mpi/LifeClient.cc src/mpi/ClientCells.cc \
+          src/mpi/Message.cc src/mpi/Options.cc
 HEADERS = $(wildcard include/*/*.h)
 BASE_HEADERS = $(wildcard baseline/include/*.h)
 NETWORK = baseline/src/UDPNetwork.cc baseline/src/TCPNetwork.cc

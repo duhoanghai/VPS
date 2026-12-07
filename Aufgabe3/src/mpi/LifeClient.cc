@@ -1,68 +1,91 @@
 #include "mpi/LifeClient.h"
 #include "mpi/Message.h"
-#include <mpi.h>
 #include <stdexcept>
-#include <vector>
 
 namespace golmpi {
-namespace {
-// Toroidales Spielfeld: linke/rechte sowie obere/untere Raender verbinden.
-int wrap(int x,int n) { return x<0?n-1:(x==n?0:x); }
+
+LifeClient::LifeClient(const Options& options)
+    : options_(options),
+      buffer_(capacity(options.packed)),
+      datatype_(options.packed ? MPI_PACKED : MPI_BYTE) {
 }
 
-void runClient(const Options& o) {
-    std::vector<char> buf(capacity(o.packed));
-    const MPI_Datatype datatype=o.packed?MPI_PACKED:MPI_BYTE;
-    MPI_Status status;
-    int n=0;
+void LifeClient::run() {
     MPI_Barrier(MPI_COMM_WORLD);
-    // Auf die Feldzuweisung des Servers warten.
-    MPI_Recv(buf.data(),static_cast<int>(buf.size()),datatype,0,ASSIGN,MPI_COMM_WORLD,&status);
-    MPI_Get_count(&status,datatype,&n);
-    const Message assignment=decode(buf,n,o.packed);
-    const int x1=assignment.fields[X_BEGIN],x2=assignment.fields[X_END],w=assignment.fields[BOARD_WIDTH],h=assignment.fields[BOARD_HEIGHT];
-    if (w<1 || h<1 || x1<0 || x1>x2 || x2>w) throw std::runtime_error("Ungueltige Feldzuweisung");
-    for (int step=0;step<o.steps;++step) {
-        // Wie in LifeClient aus Aufgabe 2: jede Zelle einzeln erfragen.
-        const auto aliveAt=[&](int x,int y) {
-            Message req;
-            req.fields[CELL_X]=wrap(x,w);
-            req.fields[CELL_Y]=wrap(y,h);
-            req.fields[CELL_STEP]=step;
-            const int len=encode(req,buf,o.packed);
-            MPI_Send(buf.data(),len,datatype,0,READ,MPI_COMM_WORLD);
-            MPI_Recv(buf.data(),static_cast<int>(buf.size()),datatype,0,READ,MPI_COMM_WORLD,&status);
-            MPI_Get_count(&status,datatype,&n);
-            return decode(buf,n,o.packed).value==1;
-        };
-        // B3/S23: Geburt bei 3 Nachbarn, Ueberleben bei 2 oder 3.
-        for (int y=0;y<h;++y) for (int x=x1;x<x2;++x) {
-            int neighbors=0;
-            for (int dy=-1;dy<=1;++dy) for (int dx=-1;dx<=1;++dx)
-                if (dx || dy) neighbors+=aliveAt(x+dx,y+dy);
-            const bool current=aliveAt(x,y);
-            Message req;
-            req.fields[CELL_X]=x;
-            req.fields[CELL_Y]=y;
-            req.fields[CELL_STEP]=step;
-            req.value=(neighbors==3 || (neighbors==2 && current));
-            const int len=encode(req,buf,o.packed);
-            MPI_Send(buf.data(),len,datatype,0,WRITE,MPI_COMM_WORLD);
-            MPI_Recv(buf.data(),static_cast<int>(buf.size()),datatype,0,WRITE,MPI_COMM_WORLD,&status);
-            MPI_Get_count(&status,datatype,&n);
-            decode(buf,n,o.packed);
-        }
-        // Barriere: keine neue Generation vor der Freigabe von Rank 0.
-        Message barrier;
-        barrier.fields[BARRIER_STEP]=step;
-        const int len=encode(barrier,buf,o.packed);
-        MPI_Send(buf.data(),len,datatype,0,STEP_BARRIER,MPI_COMM_WORLD);
-        MPI_Recv(buf.data(),static_cast<int>(buf.size()),datatype,0,STEP_BARRIER,MPI_COMM_WORLD,&status);
-        MPI_Get_count(&status,datatype,&n);
-        const Message reply=decode(buf,n,o.packed);
-        if (reply.fields[BARRIER_STEP]!=step+1 || bool(reply.value)!=(step+1==o.steps))
-            throw std::runtime_error("Ungueltige Barrierenantwort");
+    receiveAssignment();
+
+    for (step_ = 0; step_ < options_.steps; ++step_) {
+        makeStep();
+        waitForNextStep();
     }
+
     MPI_Barrier(MPI_COMM_WORLD);
 }
+
+void LifeClient::receiveAssignment() {
+    // Der Server sendet die exklusiven Spaltengrenzen und die Feldgroesse.
+    MPI_Status status;
+    MPI_Recv(buffer_.data(), static_cast<int>(buffer_.size()), datatype_,
+             0, ASSIGN, MPI_COMM_WORLD, &status);
+
+    int length = 0;
+    MPI_Get_count(&status, datatype_, &length);
+    region_ = decode(buffer_, length, options_.packed).assignedRegion();
+
+    if (!region_.valid()) {
+        throw std::runtime_error("Ungueltige Feldzuweisung");
+    }
 }
+
+void LifeClient::makeStep() {
+    // Wie in Aufgabe 2: jede Zelle einzeln berechnen und schreiben.
+    for (int y = 0; y < region_.height; ++y) {
+        for (int x = region_.beginX; x < region_.endX; ++x) {
+            const int neighbors = countNeighbors(x, y);
+            const bool currentState = readCell(x, y);
+
+            // Conway B3/S23: Geburt bei 3, Ueberleben bei 2 oder 3 Nachbarn.
+            const bool nextState = neighbors == 3 ||
+                                   (neighbors == 2 && currentState);
+            writeCell(x, y, nextState);
+        }
+    }
+}
+
+int LifeClient::countNeighbors(int x, int y) {
+    int neighbors = 0;
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            if (dx == 0 && dy == 0) {
+                continue; // Die Zelle selbst ist kein Nachbar.
+            }
+            neighbors += readCell(x + dx, y + dy);
+        }
+    }
+    return neighbors;
+}
+
+void LifeClient::waitForNextStep() {
+    const Message request = Message::barrier(step_);
+    const int length = encode(request, buffer_, options_.packed);
+
+    // Blockierende Kommunikation: erst die Freigabe des Servers abwarten.
+    MPI_Send(buffer_.data(), length, datatype_, 0, STEP_BARRIER,
+             MPI_COMM_WORLD);
+
+    MPI_Status status;
+    MPI_Recv(buffer_.data(), static_cast<int>(buffer_.size()), datatype_,
+             0, STEP_BARRIER, MPI_COMM_WORLD, &status);
+
+    int replyLength = 0;
+    MPI_Get_count(&status, datatype_, &replyLength);
+    const Message reply = decode(buffer_, replyLength, options_.packed);
+    const bool lastStep = (step_ + 1 == options_.steps);
+
+    if (reply.fields[BARRIER_STEP] != step_ + 1 ||
+        reply.value != static_cast<unsigned char>(lastStep)) {
+        throw std::runtime_error("Ungueltige Barrierenantwort");
+    }
+}
+
+} // namespace golmpi

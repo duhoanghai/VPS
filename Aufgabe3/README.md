@@ -12,14 +12,16 @@ Aufgabe3/
 │   ├── board/          Board.h, LocalBoard.h (Aufgabe 2)
 │   ├── io/             Rle.h (Aufgabe 2)
 │   ├── simulation/     Life.h (Aufgabe 2)
-│   └── mpi/            BoardServer.h, LifeClient.h, Message.h, Options.h
+│   └── mpi/            BoardServer.h, LifeClient.h, FieldRegion.h, Message.h, Options.h
 ├── src/
 │   ├── main.cc         MPI-Initialisierung, SPMD-Rollen
 │   ├── local.cc        lokale Referenz aus Aufgabe 2
 │   ├── board/          LocalBoard.cc
 │   ├── io/             Rle.cc
 │   ├── simulation/     Life.cc
-│   └── mpi/            BoardServer.cc, LifeClient.cc, Message.cc, Options.cc
+│   └── mpi/            BoardServer.cc, ServerRequests.cc,
+│                       LifeClient.cc, ClientCells.cc,
+│                       Message.cc, Options.cc
 ├── baseline/           Socket-Server und -Client aus Aufgabe 2, nur zum Vergleich
 │   ├── include/        Network.h, BoardServer.h, LifeClient.h
 │   └── src/            TCPNetwork.cc, UDPNetwork.cc, BoardServer.cc,
@@ -30,7 +32,7 @@ Aufgabe3/
 └── hosts.example
 ```
 
-Die Board-, RLE- und Life-Implementierungen behalten ihre bisherigen Algorithmen. Die MPI-Implementierung wurde aus der zuvor getesteten Ein-Datei-Version in Module aufgeteilt und deutsch kommentiert. Die Socket-Vergleichsversion wurde aus dem Code von Aufgabe 2 übernommen und in `baseline/` zusammengefasst (angepasste Header/Formatierung, gleiche Anfragen und Barrierenlogik). Sie wird nicht in die MPI-Anwendung eingebunden. Somit werden `IPNetwork`, `TCPNetwork` und `UDPNetwork` für die MPI-Kommunikation nicht verwendet, wie es das Aufgabenblatt verlangt.
+Die Board-, RLE- und Life-Implementierungen behalten ihre bisherigen Algorithmen; die Formatierung und Variablennamen wurden lesbarer gestaltet. Die MPI-Version wurde aus der vorherigen Standalone-Version in kurze, fachlich benannte Methoden refaktoriert und deutsch kommentiert. Die Socket-Vergleichsversion wurde aus dem Code von Aufgabe 2 übernommen und in `baseline/` zusammengefasst (angepasste Header/Formatierung, gleiche Anfragen und Barrierenlogik). Sie wird nicht in die MPI-Anwendung eingebunden. Somit werden `IPNetwork`, `TCPNetwork` und `UDPNetwork` für die MPI-Kommunikation nicht verwendet, wie es das Aufgabenblatt verlangt.
 
 ## 2. Übersetzen und starten
 
@@ -60,6 +62,19 @@ cmp byte.rle packed.rle
 
 ## 3. Implementierung
 
+### Lesereihenfolge des Codes
+
+1. `src/main.cc`: MPI starten und zwischen Server und Client entscheiden.
+2. `src/mpi/BoardServer.cc`: Spielfeld initialisieren, Bereiche verteilen und Anfragen empfangen (`run`, `sendAssignments`, `processRequests`).
+3. `src/mpi/ServerRequests.cc`: READ und WRITE beantworten; an der Barriere auf alle Clients warten und die Boards tauschen (`handleRead`, `handleWrite`, `handleBarrier`, `completeStep`).
+4. `src/mpi/LifeClient.cc`: Bereich empfangen, einen Schritt berechnen, Nachbarn zaehlen und auf die Barriere warten (`receiveAssignment`, `makeStep`, `countNeighbors`, `waitForNextStep`).
+5. `src/mpi/ClientCells.cc`: direkte MPI-Aufrufe fuer einzelne Zellen (`readCell`, `writeCell`).
+6. `src/mpi/Message.cc`: Nachrichten erzeugen sowie Byte- und Packed-Serialisierung getrennt implementieren. `FieldRegion.h` beschreibt die Feldzuweisung.
+
+Die eigentliche Netzwerkkommunikation bleibt im Server- bzw. Client-Code sichtbar. Es gibt keine neue IPNetwork- oder MPI-Network-Klasse. Die alten Socket-Dateien in `baseline/` sind unveraendert gegenueber der vorherigen Standalone-Version und dienen nur der Laufzeitmessung.
+
+### Technische Details
+
 - **SPMD:** Alle Prozesse starten dieselbe ausführbare Datei. `main.cc` ruft `MPI_Init`, `MPI_Comm_rank`, `MPI_Comm_size` und am Ende `MPI_Finalize` auf. Die C-API wird in C++ verwendet.
 - **BoardServer:** Rank 0 teilt die Spalten auf und verwaltet zwei Boards (Double Buffering). `MPI_ANY_SOURCE` und `MPI_ANY_TAG` ermöglichen die Bearbeitung beliebiger Anfragen. Die Feldgrenzen sind exklusiv, auch leere Bereiche sind möglich.
 - **LifeClient:** Jeder andere Rank berechnet seinen Bereich, liest jede Nachbarzelle einzeln und schreibt die neue Zelle an den Server. Die Regeln B3/S23 und das toroidale Spielfeld bleiben wie in Aufgabe 2 erhalten.
@@ -75,7 +90,7 @@ cmp byte.rle packed.rle
 make test
 ```
 
-Der Test vergleicht beide MPI-Modi bytegenau mit `bin/local` (acht Testfälle: Glider, Zufallsbelegung, ungleich verteilte Spalten, mehr Clients als Spalten und 1x1-Feld). Bei zu wenigen lokalen MPI-Slots kann Open MPI mit `MPIEXEC_FLAGS=--oversubscribe make test` gestartet werden.
+Der Test vergleicht beide MPI-Modi bytegenau mit `bin/local` (zehn Testfälle: Glider, Zufallsbelegung, ungleich verteilte Spalten, mehr Clients als Spalten, 1x1-Feld und 100 Schritte). Bei zu wenigen lokalen MPI-Slots kann Open MPI mit `MPIEXEC_FLAGS=--oversubscribe make test` gestartet werden.
 
 ## 5. Laufzeitumgebung Hive / ants
 
@@ -115,5 +130,6 @@ Weitere Schrittzahlen, z. B. `--steps 10 100 1000 10000`, sind möglich, benöti
 ## 7. Prüfstatus dieser Überarbeitung
 
 - `bin/local`, `bin/server` und `bin/client` wurden unter Linux erfolgreich mit C++11 kompiliert. UDP und TCP wurden jeweils mit 2 Clients, 4x4, Seed 42 und 10 Schritten ausgeführt; beide Endzustände stimmen bytegenau mit der lokalen Referenz überein.
-- MPI-Module wurden mit C++11 und einer temporären MPI-API-Deklaration auf Syntax geprüft. Diese Deklaration gehört nicht zum Projekt und ersetzt keine echte MPI-Installation.
-- Die vorherige Ein-Datei-Version bestand laut MacBook-Testprotokoll des Nutzers 8/8 MPI-Integrationstests. Für diese neue Aufteilung muss `make test` erneut mit echtem MPI ausgeführt werden. Eine echte heterogene Umgebung und Hive/ants wurden hier nicht getestet.
+- Alle C++-Dateien der MPI-Anwendung und der lokalen Referenz bestanden die Syntaxprüfung mit `-Wall -Wextra -Werror -pedantic` (MPI-API-Deklarationen als temporäre Testhilfe).
+- Ein zusätzlicher temporärer Test mit synchroner Nachrichtenübergabe und Barrieren zwischen Threads statt einer echten MPI-Installation prüfte beide Modi in fünf Konfigurationen (10/10 bestanden; inklusive 100 Schritte). Alle RLE-Ergebnisse entsprechen der lokalen Referenz. Dieser Test prüft die Anwendungslogik, nicht MPI-Transport, echte heterogene Datenrepräsentation oder Clusterleistung.
+- Die Python-Skripte wurden auf Syntax geprüft. Die echte MPI-Integration muss nach dem Refactoring mit `make test` auf dem Mac oder Hive erneut getestet werden. Keine MPI-Installation im Prüfcontainer; keine echten heterogenen Rechner oder Hive/ants getestet. Temporäre MPI-Testhilfen sind nicht Teil des Archivs.

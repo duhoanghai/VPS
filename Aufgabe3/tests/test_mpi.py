@@ -17,7 +17,8 @@ with tempfile.TemporaryDirectory() as tmp:
     cases = [(['--input', str(pattern)], 4, 1),
              (['--width', '7', '--height', '5', '--seed', '42'], 10, 2),
              (['--width', '2', '--height', '3', '--seed', '17'], 3, 3),
-             (['--width', '1', '--height', '1', '--seed', '1'], 2, 1)]
+             (['--width', '1', '--height', '1', '--seed', '1'], 2, 1),
+             (['--width', '4', '--height', '4', '--seed', '42'], 100, 2)]
     for args, steps, clients in cases:
         common = args + ['--steps', str(steps)]
         expected = tmp / 'local.rle'
