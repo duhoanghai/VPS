@@ -1,16 +1,26 @@
-# Die unveraenderten Board-, RLE- und Life-Dateien stammen aus Aufgabe 2.
+# Eigenstaendiger Build; Socket-Version nur fuer den Performancevergleich.
+CXX ?= g++
 MPICXX ?= mpic++
-BASE ?= ../Aufgabe2
 CXXFLAGS ?= -std=c++11 -O2 -Wall -Wextra -pedantic
-COMMON = $(BASE)/src/board/LocalBoard.cc $(BASE)/src/io/Rle.cc $(BASE)/src/simulation/Life.cc
-HEADERS = $(BASE)/include/board/Board.h $(BASE)/include/board/LocalBoard.h $(BASE)/include/io/Rle.h $(BASE)/include/simulation/Life.h
-.PHONY: all clean test
-all: bin/gol_mpi
-bin/gol_mpi: src/mpi_life.cc $(COMMON) $(HEADERS)
-	mkdir -p bin
-	$(MPICXX) $(CXXFLAGS) -I$(BASE)/include src/mpi_life.cc $(COMMON) -o $@
+COMMON = src/board/LocalBoard.cc src/io/Rle.cc src/simulation/Life.cc
+MPI_SRC = src/main.cc $(wildcard src/mpi/*.cc)
+HEADERS = $(wildcard include/*/*.h)
+BASE_HEADERS = $(wildcard baseline/include/*.h)
+NETWORK = baseline/src/UDPNetwork.cc baseline/src/TCPNetwork.cc
+.PHONY: all baseline test clean
+all: bin/gol_mpi bin/local
+baseline: bin/server bin/client
+bin:
+	mkdir -p $@
+bin/gol_mpi: $(MPI_SRC) $(COMMON) $(HEADERS) | bin
+	$(MPICXX) $(CPPFLAGS) $(CXXFLAGS) -Iinclude $(filter %.cc,$^) $(LDFLAGS) -o $@
+bin/local: src/local.cc $(COMMON) $(HEADERS) | bin
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -Iinclude $(filter %.cc,$^) $(LDFLAGS) -o $@
+bin/server: baseline/src/server.cc baseline/src/BoardServer.cc $(NETWORK) $(COMMON) $(HEADERS) $(BASE_HEADERS) | bin
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -Iinclude -Ibaseline/include $(filter %.cc,$^) $(LDFLAGS) -pthread -o $@
+bin/client: baseline/src/client.cc baseline/src/LifeClient.cc $(NETWORK) $(BASE_HEADERS) | bin
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -Ibaseline/include $(filter %.cc,$^) $(LDFLAGS) -pthread -o $@
 test: all
-	$(MAKE) -C $(BASE) bin/local
-	python3 tests/test_mpi.py --base $(BASE)
+	python3 tests/test_mpi.py
 clean:
 	rm -rf bin

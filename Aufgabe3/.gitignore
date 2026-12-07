@@ -1,0 +1,6 @@
+/bin/
+/benchmark/
+/__pycache__/
+/tests/__pycache__/
+/*.rle
+.DS_Store

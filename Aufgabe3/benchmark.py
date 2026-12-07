@@ -16,7 +16,6 @@ p.add_argument('--steps', nargs='+', type=int, default=[10, 100])
 p.add_argument('--repeats', type=int, default=3)
 p.add_argument('--timeout', type=float, default=3600)
 p.add_argument('--port', type=int, default=7654)
-p.add_argument('--base', default='../Aufgabe2')
 p.add_argument('--out', default='benchmark')
 a = p.parse_args()
 if min(a.clients+a.steps+[a.repeats]) < 1 or a.timeout <= 0 or not 1 <= a.port <= 65535:
@@ -24,14 +23,12 @@ if min(a.clients+a.steps+[a.repeats]) < 1 or a.timeout <= 0 or not 1 <= a.port <
 if a.hosts and (len(a.hosts) <= max(a.clients) or len(set(a.hosts)) != len(a.hosts)):
     p.error('Supply distinct hosts: one server and at least max(clients) client hosts')
 root = Path(__file__).resolve().parent
-base = Path(a.base).resolve()
 out = Path(a.out).resolve()
 out.mkdir(parents=True, exist_ok=True)
 launcher = shlex.split(os.environ.get('MPIEXEC', 'mpirun'))
 flags = shlex.split(os.environ.get('MPIEXEC_FLAGS', ''))
-subprocess.run(['make', '-C', str(base), 'all'], check=True)
-subprocess.run(['make', '-C', str(root), f'BASE={base}'], check=True)
-local, server, client = [base / 'bin' / x for x in ('local', 'server', 'client')]
+subprocess.run(['make', '-C', str(root), 'all', 'baseline'], check=True)
+local, server, client = [root / 'bin' / x for x in ('local', 'server', 'client')]
 mpi = root / 'bin/gol_mpi'
 
 def on_host(host, cmd):

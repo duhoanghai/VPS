@@ -1,16 +1,12 @@
 #!/usr/bin/env python3
-import argparse
 import os
 from pathlib import Path
 import shlex
 import subprocess
 import tempfile
 
-p = argparse.ArgumentParser()
-p.add_argument('--base', default='../Aufgabe2')
-a = p.parse_args()
 root = Path(__file__).resolve().parents[1]
-local = Path(a.base).resolve() / 'bin/local'
+local = root / 'bin/local'
 mpi = root / 'bin/gol_mpi'
 launcher = shlex.split(os.environ.get('MPIEXEC', 'mpirun'))
 flags = shlex.split(os.environ.get('MPIEXEC_FLAGS', ''))
