@@ -1,0 +1,5 @@
+verfahren,board,breite,hoehe,schritte,knoten,clients,client_verteilung,wiederholung,sekunden,messbereich
+UDP,,,,,,,,,,
+TCP,,,,,,,,,,
+MPI,,,,,,,,,,
+TACO,,,,,,,,,,

@@ -1,0 +1,6 @@
+bin/
+result.rle
+benchmark/*_run/
+benchmark/run/
+__pycache__/
+.DS_Store
